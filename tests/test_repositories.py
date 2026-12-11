@@ -19,7 +19,7 @@ def test_missing_patient_returns_none(lookup):
 def test_inactive_patient_returns_none(patient, lookup):
     patient.is_active = False
     patient.save()
-    identifier = patient.pk if lookup == "get_by_id" else patient.patient_number
+    identifier = patient.pk if lookup == "get_by_id" else patient.id
     assert getattr(DjangoPatientRepository(), lookup)(identifier) is None
 
 

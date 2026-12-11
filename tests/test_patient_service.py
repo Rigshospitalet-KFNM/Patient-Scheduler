@@ -40,7 +40,7 @@ def test_existing_patient_reused_or_reactivated_without_duplicate(active):
     repo = PatientRepo(patient)
     result = PatientService(repo).register_or_reactivate("Other", "Name", patient.CPR_number, "unassigned")
     assert result.id == patient.id
-    assert result.patient_number == patient.patient_number
+    assert result.patient_number == patient.id
     assert result.is_active
     assert not repo.saved
     assert repo.reactivated == ([] if active else [patient.id])

@@ -2,7 +2,7 @@
 {% block title %}Deactivate patient{% endblock %}
 {% block content %}
     <h1>Deactivate patient</h1>
-    <p>{{ patient.first_name }} {{ patient.last_name }} (patient {{ patient.patient_number }})</p>
+    <p>{{ patient.first_name }} {{ patient.last_name }} (patient {{ patient.id }})</p>
     {% if patient.is_active %}
         <p>This removes the patient from the active patient list. Existing courses and appointments stay booked.</p>
         <form method="post">

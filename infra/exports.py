@@ -159,11 +159,11 @@ def export_schedule(request):
             finish = _local_time(slot.end_time)
             end_label = f"{finish:%H:%M}" if finish.date() == start.date() else f"{finish:%d/%m %H:%M}"
             treatment = appointment.get_treatment_type_display()
-            digest = sha256(str(patient.patient_number).encode()).digest()
+            digest = sha256(str(patient.id).encode()).digest()
             color = PATIENT_COLORS[int.from_bytes(digest[:2]) % len(PATIENT_COLORS)]
             label = (
                 f"{start:%H:%M}–{end_label} · {treatment} #{appointment.treatment_number}\n"
-                f"{patient.first_name} {patient.last_name} ({patient.patient_number})"
+                f"{patient.first_name} {patient.last_name} ({patient.id})"
             )
             bookings[start.date(), slot.space_id].append((color, label))
             spaces.setdefault(slot.space_id, slot.space)

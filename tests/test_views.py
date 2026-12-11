@@ -84,7 +84,7 @@ def test_calendar_event_contains_correct_appointment(viewer_client, appointment)
     assert response.status_code == 200
     event, = response.json()
     assert event["extendedProps"]["appointment_id"] == appointment.pk
-    assert str(appointment.course.patient.patient_number) in event["title"]
+    assert str(appointment.course.patient.id) in event["title"]
     assert "CPR" not in event["title"]
     assert appointment.course.patient.CPR_number not in response.content.decode()
 
@@ -129,7 +129,7 @@ def test_review_without_pending_session_redirects(staff_client):
 
 def test_course_planning_does_not_write_until_confirmation(staff_client, patient, room, now):
     response = staff_client.post(reverse("start_course"), {
-        "patient_number": patient.patient_number, "appointment_count": 2,
+        "patient_number": patient.id, "appointment_count": 2,
         "min_interval_days": 56, "soft_preferred_days": 77,
         "treatment_type": 1, "earliest_start": "2026-10-26",
     })
@@ -207,7 +207,7 @@ def test_selection_out_of_range_is_bad_request(staff_client, room):
 ])
 def test_invalid_course_parameters_do_not_create_pending_draft(staff_client, patient, room, now, field, value):
     payload = {
-        "patient_number": patient.patient_number, "appointment_count": 2,
+        "patient_number": patient.id, "appointment_count": 2,
         "min_interval_days": 56, "soft_preferred_days": 77,
         "treatment_type": 1, "earliest_start": "2026-10-26",
     }
@@ -228,7 +228,7 @@ def test_unknown_patient_number_shows_error_instead_of_500(staff_client, room):
 def test_booking_conflict_keeps_pending_draft_and_shows_error(staff_client, patient, room, now):
     from datetime import datetime
     response = staff_client.post(reverse("start_course"), {
-        "patient_number": patient.patient_number, "appointment_count": 2,
+        "patient_number": patient.id, "appointment_count": 2,
         "min_interval_days": 56, "soft_preferred_days": 77,
         "treatment_type": 1, "earliest_start": "2026-10-26",
     })

@@ -15,9 +15,9 @@
     <select id="patient_number" name="patient_number" required>
         <option value="">Select a patient</option>
         {% for patient in patients %}
-            <option value="{{ patient.patient_number }}">
+            <option value="{{ patient.id }}">
                 {{ patient.first_name }} {{ patient.last_name }}
-                - {{ patient.patient_number }}
+                - {{ patient.id }}
             </option>
         {% endfor %}
     </select>

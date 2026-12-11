@@ -38,13 +38,8 @@ class TreatmentSpace(models.Model):
     location = models.CharField(max_length=100, blank=True)
 
 class Patient(models.Model):
-    patient_number = models.PositiveIntegerField(
-        unique=True, 
-        editable=False, 
-        db_default=models.expressions.RawSQL(
-            "nextval('infra_patient_number_seq')",
-            [],
-        ),
+    id = models.BigAutoField(
+        primary_key=True
     )
     first_name = models.CharField(max_length=30)
     last_name = models.CharField(max_length=60)
@@ -63,24 +58,7 @@ class TreatmentSlot(models.Model):
     end_time = models.DateTimeField()
     is_active = models.BooleanField(default=True)
 
-    class Meta:
-        constraints = [
-            ExclusionConstraint(
-                name="no_overlapping_active_slots_per_space",
-                expressions=[
-                    ("space", "="),
-                    (
-                        Func(
-                            "start_time",
-                            "end_time",
-                            function="tstzrange",
-                        ),
-                        "&&",
-                    ),
-                ],
-                condition=Q(is_active=True),
-            )
-        ]
+
         
 #For representing holidays or other workdays with no open slots, can also model closure of individual treatment spaces
 class ScheduleClosure(models.Model):

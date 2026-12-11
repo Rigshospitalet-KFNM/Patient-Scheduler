@@ -10,7 +10,7 @@ from .models import TreatmentAppointment as ORMAppointment
 from .models import TreatmentSlot as ORMSlot
 from .models import TreatmentCourse as ORMCourse
 from .models import TreatmentSpace as ORMSpace
-from .models import Patient as ORMPatient
+from .models import Patient
 from .models import SpaceSchedule as ORMSpaceSchedule, ScheduleClosure as ORMScheduleClosure, ScheduleOverride as ORMScheduleOverride
 
 from scheduling.models import Appointment, AppointmentStatus, CourseStatus, ScheduleOverride, SlotUnavailableError, TreatmentCourse, TreatmentSlot, TreatmentSpace, TreatmentType, SpaceSchedule, ScheduleClosure
@@ -269,31 +269,31 @@ class DjangoSpaceRepository:
 class DjangoPatientRepository:
     def get_by_cpr(self, cpr: str) -> PatientDetail | None:
         try:
-            orm_obj = ORMPatient.objects.get(CPR_number=cpr)  # no is_active filter — intentional
-        except ORMPatient.DoesNotExist:
+            orm_obj = Patient.objects.get(CPR_number=cpr)  # no is_active filter — intentional
+        except Patient.DoesNotExist:
             return None
         return self._to_domain(orm_obj)
 
     def get_by_id(self, patient_id: int) -> PatientDetail | None:
         try:
-            orm_obj = ORMPatient.objects.get(id=patient_id, is_active=True)
-        except ORMPatient.DoesNotExist:
+            orm_obj = Patient.objects.get(id=patient_id, is_active=True)
+        except Patient.DoesNotExist:
             return None
         return self._to_domain(orm_obj)
 
     def get_by_ids(self, patient_ids: list[int]) -> list[PatientDetail]:
-        orm_patients = ORMPatient.objects.filter(id__in=patient_ids, is_active=True)
+        orm_patients = Patient.objects.filter(id__in=patient_ids, is_active=True)
         return [self._to_domain(p) for p in orm_patients]
 
     def get_by_number(self, number: int) -> PatientDetail | None:
         try:
-            orm_obj = ORMPatient.objects.get(patient_number=number, is_active=True)
-        except ORMPatient.DoesNotExist:
+            orm_obj = Patient.objects.get(id=number, is_active=True)
+        except Patient.DoesNotExist:
             return None
         return self._to_domain(orm_obj)
 
     def get_active_patients(self, search: str = "") -> list[PatientDetail]:
-        orm_patients = ORMPatient.objects.filter(
+        orm_patients = Patient.objects.filter(
             is_active=True,
         )
         # PATIENT SEARCH: Every word may match either part of the patient's name.
@@ -313,7 +313,7 @@ class DjangoPatientRepository:
             is_active=True,
             status__in=[CourseStatus.PLANNED.value, CourseStatus.ACTIVE.value],
         )
-        return ORMPatient.objects.filter(is_active=True).filter(~Exists(active_courses))
+        return Patient.objects.filter(is_active=True).filter(~Exists(active_courses))
 
     def count_patients_without_active_course(self) -> int:
         return self._patients_without_active_course().count()
@@ -324,14 +324,14 @@ class DjangoPatientRepository:
         )
 
     def reactivate(self, patient_id: int) -> PatientDetail:
-        orm_obj = ORMPatient.objects.get(id=patient_id)
+        orm_obj = Patient.objects.get(id=patient_id)
         orm_obj.is_active = True
         orm_obj.save()
         return self._to_domain(orm_obj)
     
     def save(self, patient: PatientDetail) -> PatientDetail:
         if patient.id is None:
-            orm_obj = ORMPatient.objects.create(
+            orm_obj = Patient.objects.create(
                 first_name = patient.first_name,
                 last_name = patient.last_name,
                 gender = patient.gender.value,
@@ -339,8 +339,8 @@ class DjangoPatientRepository:
                 is_active = patient.is_active,
             )
         else:
-            orm_obj = ORMPatient.objects.get(id=patient.id)
-            orm_obj.patient_number = patient.patient_number
+            orm_obj = Patient.objects.get(id=patient.id)
+            orm_obj.patient_number = patient.id
             orm_obj.first_name = patient.first_name
             orm_obj.last_name = patient.last_name
             orm_obj.gender = patient.gender.value
@@ -350,7 +350,7 @@ class DjangoPatientRepository:
         return self._to_domain(orm_obj)
     
     @staticmethod
-    def _to_domain(orm_obj: ORMPatient) -> PatientDetail:
+    def _to_domain(orm_obj: Patient) -> PatientDetail:
         return PatientDetail(
             id=orm_obj.id,
             patient_number=orm_obj.patient_number,

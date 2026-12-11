@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}
-    Patient {{ patient.patient_number }}
+    Patient {{ patient.id }}
 {% endblock %}
 
 {% block content %}
@@ -12,7 +12,7 @@
             </h1>
 
             <p class="text-muted">
-                Patient <strong>{{ patient.patient_number }}</strong>
+                Patient <strong>{{ patient.id }}</strong>
             </p>
         </div>
 
@@ -24,7 +24,7 @@
     <div class="info-block">
         <p>
             <span class="detail-label">Patient no.</span>
-            {{ patient.patient_number }}
+            {{ patient.id }}
         </p>
 
         <p>

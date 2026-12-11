@@ -158,13 +158,13 @@ def calendar_events(request):
         course = courses_by_id.get(appt.course_id) if appt else None
         space = spaces_by_id.get(slot.space_id)
         patient = patients_by_id.get(course.patient_id) if course else None
-        title = f"{patient.first_name} {patient.last_name}: ({patient.patient_number}) in {space.name}: {appt.type.name} Treatment #{appt.treatment_number}" if appt and patient else f"{space.name}: Blocked"
+        title = f"{patient.first_name} {patient.last_name}: ({patient.id}) in {space.name}: {appt.type.name} Treatment #{appt.treatment_number}" if appt and patient else f"{space.name}: Blocked"
         events.append({
             "id": slot.id,
             "start": slot.start_time.isoformat(),
             "end": slot.end_time.isoformat(),
             "title": title,
-            "color": patient_color(patient.patient_number) if patient else "#888888",
+            "color": patient_color(patient.id) if patient else "#888888",
             "extendedProps": {
                 "appointment_id": appt.id if appt else None,
                 "treatment_type": appt.type.name if appt else None,

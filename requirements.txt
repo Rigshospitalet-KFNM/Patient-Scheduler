@@ -21,5 +21,8 @@ pytest-django>=4.9,<5
 # Environment variable management 
 django-environ
 
+# WSGI server for production deployment
+gunicorn
+
 # PostgreSQL server and its btree_gist extension are installed separately.
 # Other Python dependencies are installed automatically by pip.
