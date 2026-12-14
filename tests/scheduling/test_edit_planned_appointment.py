@@ -1,7 +1,8 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from scheduling.models import AvailableWindow, PlannedAppointment, TreatmentType
-from scheduling.scheduling import edit_planned_appointment
+from infra.models import TreatmentType
+from infra.planning import AvailableWindow, PlannedAppointment
+from infra.scheduling import edit_planned_appointment
 
 COPENHAGEN_TZ = ZoneInfo("Europe/Copenhagen")
 

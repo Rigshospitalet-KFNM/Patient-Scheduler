@@ -1,31 +1,25 @@
 from datetime import datetime, timedelta
 import pytest
-from scheduling.models import (
-    AvailableWindow, COPENHAGEN_TZ, FreeInterval, PlannedAppointment,
-    TreatmentSlot, TreatmentType, TREATMENT_DURATIONS,
-)
-from scheduling.scheduling import edit_planned_appointment
+from infra.models import TreatmentSlot, TreatmentType
+from infra.planning import AvailableWindow, COPENHAGEN_TZ, FreeInterval, PlannedAppointment, TREATMENT_DURATIONS
+from infra.scheduling import edit_planned_appointment
 
 START = datetime(2026, 10, 26, 8, tzinfo=COPENHAGEN_TZ)
 
 
-@pytest.mark.parametrize("model", [AvailableWindow, FreeInterval, TreatmentSlot])
+@pytest.mark.parametrize("model", [AvailableWindow, FreeInterval])
 @pytest.mark.parametrize("offset", [0, -1])
 def test_time_ranges_must_have_positive_length(model, offset):
     kwargs = dict(space_id=1, start_time=START, end_time=START + timedelta(minutes=offset))
-    if model is TreatmentSlot:
-        kwargs["id"] = None
     with pytest.raises(ValueError):
         model(**kwargs)
 
 
-@pytest.mark.parametrize("model", [AvailableWindow, FreeInterval, TreatmentSlot])
+@pytest.mark.parametrize("model", [AvailableWindow, FreeInterval])
 @pytest.mark.parametrize("naive_field", ["start_time", "end_time"])
 def test_ranges_require_aware_datetimes(model, naive_field):
     kwargs = dict(space_id=1, start_time=START, end_time=START + timedelta(hours=1))
     kwargs[naive_field] = kwargs[naive_field].replace(tzinfo=None)
-    if model is TreatmentSlot:
-        kwargs["id"] = None
     with pytest.raises(ValueError):
         model(**kwargs)
 

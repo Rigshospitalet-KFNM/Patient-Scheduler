@@ -8,7 +8,7 @@ from django.test import Client
 from django.urls import reverse
 
 from infra import models
-from infra.django_Repositories import DjangoPatientRepository
+from infra.patients import active_patients, patients_without_active_course
 
 pytestmark = [pytest.mark.django_db, pytest.mark.regression]
 
@@ -42,7 +42,7 @@ def test_patient_search_excludes_inactive_and_handles_no_matches(viewer_client, 
     patient.is_active = False
     patient.save()
     response = viewer_client.get(reverse("patient_list"), {"q": "Test"})
-    assert response.context["patients"] == []
+    assert not response.context["patients"]
     assert b"No active patients match your search." in response.content
 
 
@@ -78,7 +78,7 @@ def test_single_deactivation_confirmation_preserves_bookings(scheduler_client, a
     appointment.slot.refresh_from_db()
     assert not patient.is_active
     assert appointment.is_active and appointment.course.is_active and appointment.slot.is_active
-    assert not DjangoPatientRepository().get_active_patients()
+    assert not active_patients()
 
     events = scheduler_client.get(reverse("calendar_events"), {
         "start": "2026-10-26T00:00:00+01:00", "end": "2026-10-27T00:00:00+01:00",
@@ -105,9 +105,8 @@ def test_deactivation_rejects_missing_patient_and_wrong_method(scheduler_client,
 def test_bulk_deactivation_eligibility(patient, status, course_active, protected):
     if status is not None:
         models.TreatmentCourse.objects.create(patient=patient, status=status, is_active=course_active)
-    repo = DjangoPatientRepository()
-    assert repo.count_patients_without_active_course() == int(not protected)
-    assert repo.deactivate_patients_without_active_course() == int(not protected)
+    assert patients_without_active_course().count() == int(not protected)
+    assert patients_without_active_course().update(is_active=False) == int(not protected)
     patient.refresh_from_db()
     assert patient.is_active == protected
 
@@ -115,7 +114,7 @@ def test_bulk_deactivation_eligibility(patient, status, course_active, protected
 def test_one_active_course_protects_patient_with_completed_courses(patient):
     models.TreatmentCourse.objects.create(patient=patient, status=models.CourseStatus.COMPLETED)
     models.TreatmentCourse.objects.create(patient=patient, status=models.CourseStatus.ACTIVE)
-    assert DjangoPatientRepository().deactivate_patients_without_active_course() == 0
+    assert patients_without_active_course().update(is_active=False) == 0
     patient.refresh_from_db()
     assert patient.is_active
 

@@ -2,7 +2,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 from infra.views import _room_availability_events
-from scheduling.models import COPENHAGEN_TZ, FreeInterval
+from infra.planning import COPENHAGEN_TZ, FreeInterval
 
 
 def interval(room, start, end):

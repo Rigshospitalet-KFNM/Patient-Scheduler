@@ -1,6 +1,6 @@
 from datetime import date, datetime, time, timedelta
-from scheduling.models import FreeInterval
-from scheduling.scheduling import find_windows_for_duration
+from infra.planning import FreeInterval
+from infra.scheduling import find_windows_for_duration
 from zoneinfo import ZoneInfo
 
 COPENHAGEN_TZ = ZoneInfo("Europe/Copenhagen")

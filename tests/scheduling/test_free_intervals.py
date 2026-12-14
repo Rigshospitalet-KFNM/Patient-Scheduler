@@ -1,6 +1,6 @@
 from datetime import date, datetime, time
-from scheduling.models import SpaceSchedule, ScheduleClosure, TreatmentSlot, ScheduleClosure
-from scheduling.scheduling import compute_free_intervals
+from infra.models import SpaceSchedule, ScheduleClosure, TreatmentSlot, ScheduleClosure
+from infra.scheduling import compute_free_intervals
 from zoneinfo import ZoneInfo
 
 COPENHAGEN_TZ = ZoneInfo("Europe/Copenhagen")
@@ -22,7 +22,7 @@ def test_fully_open_day_with_no_bookings_returns_one_interval():
 
 def test_closed_first_day_with_no_bookings_returns_one_interval():
     rule2 = SpaceSchedule(space_id=1, weekday=1, open_time=time(8, 0), close_time=time(16, 0)) # Open tuesday
-    closure = ScheduleClosure(None, date(2026, 8, 17), "Test") # Monday closed
+    closure = ScheduleClosure(space_id=None, date=date(2026, 8, 17), reason="Test") # Monday closed
     start = datetime(2026, 8, 17, 0, 0, tzinfo=COPENHAGEN_TZ)   # a Monday
     end = datetime(2026, 8, 19, 0, 0, tzinfo=COPENHAGEN_TZ)
 
@@ -37,7 +37,7 @@ def test_closed_first_day_with_no_bookings_returns_one_interval():
 
 def test_closed_room_with_no_bookings_returns_one_interval():
     rule2 = SpaceSchedule(space_id=2, weekday=0, open_time=time(8, 0), close_time=time(16, 0)) # secondary treatment space
-    closure = ScheduleClosure(1, date(2026, 8, 17), "Test") # Monday closed
+    closure = ScheduleClosure(space_id=1, date=date(2026, 8, 17), reason="Test") # Monday closed
     start = datetime(2026, 8, 17, 0, 0, tzinfo=COPENHAGEN_TZ)   # a Monday
     end = datetime(2026, 8, 18, 0, 0, tzinfo=COPENHAGEN_TZ)
 

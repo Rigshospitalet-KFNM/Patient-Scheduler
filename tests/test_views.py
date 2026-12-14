@@ -1,4 +1,4 @@
-"""HTTP contracts use real middleware, templates, sessions and repositories."""
+"""HTTP contracts use real middleware, templates, sessions and ORM records."""
 from datetime import date, timedelta
 import pytest
 from django.contrib.auth.models import Group, Permission
@@ -42,11 +42,18 @@ def test_viewer_cannot_access_booking_routes(viewer_client, name, kwargs):
 
 
 @pytest.mark.regression
-def test_scheduler_group_has_booking_permission():
-    permission = Permission.objects.filter(content_type__app_label="infra", codename="can_book_appointments").first()
-    assert permission is not None, "Declare can_book_appointments in a model Meta and migrate"
-    assert Group.objects.get(name="Scheduler").permissions.filter(pk=permission.pk).exists()
-    assert not Group.objects.get(name="Viewer").permissions.filter(pk=permission.pk).exists()
+def test_booking_permission_controls_scheduler_and_viewer(client, django_user_model):
+    permission = Permission.objects.get(content_type__app_label="infra", codename="can_book_appointments")
+    scheduler_group = Group.objects.create(name="Scheduler")
+    viewer_group = Group.objects.create(name="Viewer")
+    scheduler_group.permissions.add(permission)
+    for name, group, expected in [
+        ("scheduler", scheduler_group, 200), ("viewer", viewer_group, 403),
+    ]:
+        user = django_user_model.objects.create_user(name, password="test-password")
+        user.groups.add(group)
+        client.force_login(user)
+        assert client.get(reverse("schedule_management")).status_code == expected
 
 
 @pytest.mark.parametrize("name", ["calendar_events", "calendar_availability"])
@@ -247,7 +254,7 @@ def test_booking_conflict_keeps_pending_draft_and_shows_error(staff_client, pati
 @pytest.mark.regression
 def test_availability_uses_copenhagen_hours_when_calendar_sends_utc(viewer_client, room):
     from datetime import datetime
-    from scheduling.models import COPENHAGEN_TZ
+    from infra.planning import COPENHAGEN_TZ
     response = viewer_client.get(reverse("calendar_availability"), {
         "start": "2026-10-26T00:00:00+00:00", "end": "2026-10-27T00:00:00+00:00",
     })

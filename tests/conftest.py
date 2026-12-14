@@ -2,8 +2,8 @@ from datetime import datetime, time
 import pytest
 from django.utils import timezone
 from infra import models
-from infra.services import build_scheduling_service
-from scheduling.models import COPENHAGEN_TZ
+from infra import scheduling
+from infra.planning import COPENHAGEN_TZ
 
 
 @pytest.fixture
@@ -15,7 +15,7 @@ def now(monkeypatch):
         def now(cls, tz=None):
             return value.astimezone(tz) if tz else value.replace(tzinfo=None)
 
-    monkeypatch.setattr("scheduling.scheduling.datetime", Clock)
+    monkeypatch.setattr("infra.scheduling.datetime", Clock)
     monkeypatch.setattr(timezone, "now", lambda: value)
     return value
 
@@ -57,7 +57,7 @@ def appointment(course, room):
 
 @pytest.fixture
 def service():
-    return build_scheduling_service()
+    return scheduling
 
 
 @pytest.fixture

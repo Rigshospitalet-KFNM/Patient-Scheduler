@@ -1,14 +1,10 @@
 """Real PostgreSQL integration tests; never substitute fake rollback behavior."""
-from dataclasses import replace
 from datetime import datetime, timedelta, date
 import pytest
 from django.db import IntegrityError
 from infra import models
-from infra.django_Repositories import DjangoCourseRepository
-from scheduling.models import (
-    AvailableWindow, COPENHAGEN_TZ, CourseBookingFailedError, PlannedAppointment,
-    RescheduleProposal, SlotUnavailableError, TreatmentType,
-)
+from infra.models import TreatmentType
+from infra.planning import AvailableWindow, COPENHAGEN_TZ, CourseBookingFailedError, PlannedAppointment, RescheduleProposal, SlotUnavailableError
 
 pytestmark = pytest.mark.django_db
 
@@ -16,10 +12,6 @@ pytestmark = pytest.mark.django_db
 def window(room_id, day=27, hour=8, minutes=270):
     start = datetime(2026, 10, day, hour, tzinfo=COPENHAGEN_TZ)
     return AvailableWindow(room_id, start, start + timedelta(minutes=minutes))
-
-
-def domain_course(course):
-    return DjangoCourseRepository().get_by_id(course.pk)
 
 
 def snapshot():
@@ -40,7 +32,7 @@ def test_course_collision_rolls_back_course_and_earlier_appointments(service, co
     before = snapshot()
     free = PlannedAppointment(window(appointment.slot.space_id), TreatmentType.V1)
     taken = PlannedAppointment(AvailableWindow(appointment.slot.space_id, appointment.slot.start_time, appointment.slot.end_time), TreatmentType.V1)
-    unsaved_course = replace(domain_course(course), id=None)
+    unsaved_course = models.TreatmentCourse(patient_id=course.patient_id, planned_treatments=course.planned_treatments, status=course.status)
     with pytest.raises(CourseBookingFailedError):
         service.book_course(unsaved_course, [free, taken], 2)
     assert snapshot() == before
@@ -59,9 +51,9 @@ def test_cascade_collision_restores_cancelled_appointment_and_slot(service, appo
 
 def test_reschedule_persistence_failure_does_not_leave_new_slot(service, appointment, now, monkeypatch):
     before = snapshot()
-    def fail(_appointment):
+    def fail(_appointment, *args, **kwargs):
         raise IntegrityError("injected appointment persistence failure")
-    monkeypatch.setattr(service._appointment_repo, "save", fail)
+    monkeypatch.setattr(models.TreatmentAppointment, "save", fail)
     with pytest.raises(IntegrityError):
         service.reschedule_single_appointment(appointment.pk, window(appointment.slot.space_id))
     assert snapshot() == before
@@ -106,7 +98,7 @@ def test_course_commit_rechecks_new_closure(service, course, room, now):
     models.ScheduleClosure.objects.create(space=room, date=target.start_time.date(), reason="Closed after preview")
     before = snapshot()
     with pytest.raises((ValueError, SlotUnavailableError, CourseBookingFailedError)):
-        service.book_course(domain_course(course), [PlannedAppointment(target, TreatmentType.V1)], 1)
+        service.book_course(course, [PlannedAppointment(target, TreatmentType.V1)], 1)
     assert snapshot() == before
 
 
@@ -124,7 +116,7 @@ def test_stale_cascade_cannot_cancel_rescheduled_appointment(service, appointmen
 def test_zero_appointment_course_rejected(service, course):
     before = snapshot()
     with pytest.raises(ValueError):
-        service.book_course(domain_course(course), [], 0)
+        service.book_course(course, [], 0)
     assert snapshot() == before
 
 
