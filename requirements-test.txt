@@ -1,6 +1,2 @@
-# Django 6 requires Python >=3.12. PostgreSQL is required for integration tests.
-Django>=6.0,<6.1
-psycopg[binary]>=3.2,<4
-pytest>=8,<10
-pytest-django>=4.9,<5
--r requirements-export.txt
+# Use the same dependencies as the application, including django-environ.
+-r requirements.txt

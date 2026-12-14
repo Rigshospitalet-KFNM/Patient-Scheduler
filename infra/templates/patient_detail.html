@@ -44,7 +44,7 @@
 
         <p>
             <span class="detail-label">Gender</span>
-            {{ patient.gender.name }}
+            {{ patient.get_gender_display }}
         </p>
 
         <p>
@@ -83,7 +83,7 @@
 
                             <p>
                                 <span class="detail-label">Status</span>
-                                {{ course.status.name }}
+                                {{ course.get_status_display }}
                             </p>
                         </div>
 

@@ -9,18 +9,21 @@ from django.db import transaction
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_http_methods
-from infra.models import Patient, SpaceSchedule as ORMSpaceSchedule
 from infra.validators.cpr import validate_cpr
 from infra.forms import TreatmentSpaceForm  # ADD ROOM
-from infra.django_Repositories import DjangoCourseRepository, DjangoPatientRepository, DjangoScheduleRepository, DjangoSlotRepository, DjangoAppointmentRepository, DjangoSpaceRepository
 from django.shortcuts import redirect, render
 from django.contrib.auth.decorators import login_required, permission_required
 from django.urls import reverse
 
-from infra.services import build_scheduling_service
-from patients.PatientService import PatientService
-from scheduling.models import COPENHAGEN_TZ, TREATMENT_DURATIONS, AvailableWindow, CourseBookingFailedError, CourseStatus, LateReschedulingError, PlannedAppointment, RescheduleProposal, ScheduleClosure, ScheduleOverride, SlotUnavailableError, SpaceSchedule, TreatmentCourse, TreatmentType, RESCHEDULE_GRACE_DAYS
-from scheduling.scheduling import compute_free_intervals, find_windows_for_duration
+from infra import scheduling
+from infra.models import (
+    AppointmentStatus, CourseStatus, Patient, TreatmentAppointment,
+    TreatmentCourse, TreatmentSlot, TreatmentSpace, TreatmentType,
+    SpaceSchedule, ScheduleClosure, ScheduleOverride,
+)
+from infra.patients import active_patients, patients_without_active_course, register_or_reactivate
+from infra.planning import (COPENHAGEN_TZ, RESCHEDULE_GRACE_DAYS, TREATMENT_DURATIONS, AppointmentMissmatchError, CourseBookingFailedError, FreeInterval, PlannedAppointment, RescheduleProposal, SlotUnavailableError, AvailableWindow, LateReschedulingError)
+from infra.scheduling import compute_free_intervals, find_windows_for_duration
 
 
 # ERROR HANDLING: shared parsing for expected input errors
@@ -51,7 +54,7 @@ def _selected_window(post):
         space_id = int(post.get("space_id", ""))
     except ValueError:
         raise ValueError("Select a valid treatment room.") from None
-    if not 0 < space_id <= 2**63 - 1 or DjangoSpaceRepository().get_by_id(space_id) is None:
+    if not 0 < space_id <= 2**63 - 1 or TreatmentSpace.objects.filter(pk=space_id).first() is None:
         raise ValueError("The selected treatment room no longer exists.")
     start = _aware_datetime(post.get("start"), "Start")
     end = _aware_datetime(post.get("end"), "End")
@@ -96,11 +99,6 @@ def calendar_page(request):
 
 @login_required
 def calendar_events(request):
-    space_repo = DjangoSpaceRepository()
-    slot_repo = DjangoSlotRepository()
-    appointment_repo = DjangoAppointmentRepository()
-    course_repo = DjangoCourseRepository()
-    patient_repo = DjangoPatientRepository()
 
     # ERROR HANDLING: malformed ranges return JSON 400; opening hours use Copenhagen time.
     try:
@@ -109,56 +107,25 @@ def calendar_events(request):
         return JsonResponse({"error": str(exc)}, status=400)
 
     events = []
-    spaces = space_repo.get_all()
+    spaces = TreatmentSpace.objects.all()
 
-    slots = []
-    
-    for space in spaces:
-        slots.extend(
-            slot_repo.get_booked_in_range(
-                space.id,
-                start,
-                end,
-            )
-        )
-    
-    appointments = appointment_repo.get_by_slot_ids(
-        [slot.id for slot in slots]
-    )
-    
-    courses = course_repo.get_by_ids(
-        list({appointment.course_id for appointment in appointments})
-    )
-    
-    # PATIENT DEACTIVATION: Existing bookings still show the patient's name.
-    patients = Patient.objects.filter(pk__in={course.patient_id for course in courses})
-    # Dicts
+    slots = TreatmentSlot.objects.filter(
+        is_active=True, start_time__lt=end, end_time__gt=start,
+    ).select_related("space").order_by("start_time")
     appointments_by_slot = {
         appointment.slot_id: appointment
-        for appointment in appointments
+        for appointment in TreatmentAppointment.objects.filter(
+            slot_id__in=slots.values("pk"), is_active=True,
+        ).select_related("course__patient")
     }
+    spaces_by_id = {space.id: space for space in spaces}
 
-    courses_by_id = {
-        course.id: course
-        for course in courses
-    }
-
-    patients_by_id = {
-        patient.id: patient
-        for patient in patients
-    }
-
-    spaces_by_id = {
-        s.id: s 
-        for s in spaces
-    }
-        
     for slot in slots:
         appt = appointments_by_slot.get(slot.id)
-        course = courses_by_id.get(appt.course_id) if appt else None
-        space = spaces_by_id.get(slot.space_id)
-        patient = patients_by_id.get(course.patient_id) if course else None
-        title = f"{patient.first_name} {patient.last_name}: ({patient.id}) in {space.name}: {appt.type.name} Treatment #{appt.treatment_number}" if appt and patient else f"{space.name}: Blocked"
+        space = slot.space
+        # Existing appointments keep their patient label after deactivation.
+        patient = appt.course.patient if appt else None
+        title = f"{patient.first_name} {patient.last_name}: ({patient.id}) in {space.name}: {TreatmentType(appt.treatment_type).name} Treatment #{appt.treatment_number}" if appt and patient else f"{space.name}: Blocked"
         events.append({
             "id": slot.id,
             "start": slot.start_time.isoformat(),
@@ -167,12 +134,12 @@ def calendar_events(request):
             "color": patient_color(patient.id) if patient else "#888888",
             "extendedProps": {
                 "appointment_id": appt.id if appt else None,
-                "treatment_type": appt.type.name if appt else None,
+                "treatment_type": TreatmentType(appt.treatment_type).name if appt else None,
             },
         })
 
     # CLOSURE EVENTS: FullCalendar treats the end date as exclusive.
-    closures = DjangoScheduleRepository().get_closures(start.date(), end.date())
+    closures = ScheduleClosure.objects.filter(date__gte=start.date(), date__lte=end.date()).order_by("date")
     for index, closure in enumerate(closures):
         day_start = datetime.combine(closure.date, time.min, COPENHAGEN_TZ)
         day_end = datetime.combine(closure.date + timedelta(days=1), time.min, COPENHAGEN_TZ)
@@ -241,9 +208,6 @@ def _room_availability_events(free_intervals, spaces):
 
 @login_required
 def calendar_availability(request):
-    space_repo = DjangoSpaceRepository()
-    schedule_repo = DjangoScheduleRepository()
-    slot_repo = DjangoSlotRepository()
     # ERROR HANDLING: malformed ranges return JSON 400; opening hours use Copenhagen time.
     try:
         start, end = _calendar_range(request.GET)
@@ -251,16 +215,14 @@ def calendar_availability(request):
         return JsonResponse({"error": str(exc)}, status=400)
     
 
-    spaces = space_repo.get_all()
+    spaces = TreatmentSpace.objects.all()
     space_ids = [space.id for space in spaces]
-    rules = []
-    for sp_id in space_ids:
-        rules.extend(schedule_repo.get_rules_for_space(sp_id))
-    overrides = schedule_repo.get_schedule_overrides(start.date(), end.date())
-    closures = schedule_repo.get_closures(start.date(), end.date())
-    booked = []
-    for sp_id in space_ids:
-        booked.extend(slot_repo.get_booked_in_range(sp_id, start, end))
+    rules = SpaceSchedule.objects.filter(space_id__in=space_ids).order_by("weekday")
+    overrides = ScheduleOverride.objects.filter(date__gte=start.date(), date__lte=end.date()).order_by("date")
+    closures = ScheduleClosure.objects.filter(date__gte=start.date(), date__lte=end.date()).order_by("date")
+    booked = TreatmentSlot.objects.filter(
+        space_id__in=space_ids, is_active=True, start_time__lt=end, end_time__gt=start,
+    ).order_by("start_time")
 
     free_intervals = compute_free_intervals(rules, overrides, closures, booked, start, end, space_ids)
 
@@ -269,25 +231,20 @@ def calendar_availability(request):
 
 @login_required
 def appointment_detail_page(request, appointment_id):
-    appointment_repo = DjangoAppointmentRepository()
-    slot_repo = DjangoSlotRepository()
-    space_repo = DjangoSpaceRepository()
-    course_repo = DjangoCourseRepository()
-    patient_repo = DjangoPatientRepository()
 
-    appt = appointment_repo.get_by_id(appointment_id)
+    appt = TreatmentAppointment.objects.filter(pk=appointment_id, is_active=True).first()
     if appt is None:
         raise Http404
-    slot = slot_repo.get_by_id(appt.slot_id)
+    slot = TreatmentSlot.objects.filter(pk=appt.slot_id).first()
     # ERROR HANDLING: missing related records cannot be displayed.
     if slot is None:
         raise Http404("Appointment slot not found.")
-    space = space_repo.get_by_id(slot.space_id)
-    course = course_repo.get_by_id(appt.course_id)
+    space = TreatmentSpace.objects.filter(pk=slot.space_id).first()
+    course = TreatmentCourse.objects.filter(pk=appt.course_id, is_active=True).first()
     if space is None or course is None:
         raise Http404("Appointment details are no longer available.")
     try:
-        patient = patient_repo.get_by_id(course.patient_id)
+        patient = Patient.objects.filter(pk=course.patient_id, is_active=True).first()
     except Patient.DoesNotExist:
         patient = None
     if patient is None:
@@ -311,7 +268,6 @@ def appointment_detail_page(request, appointment_id):
 @permission_required("infra.can_book_appointments", raise_exception=True)
 def register_patient(request):
     if request.method == "POST":
-        patient_service = PatientService(DjangoPatientRepository())
         # ERROR HANDLING: validate all fields before registering or reactivating.
         first = request.POST.get("first_name", "").strip()
         last = request.POST.get("last_name", "").strip()
@@ -326,23 +282,21 @@ def register_patient(request):
         except (ValueError, ValidationError) as exc:
             message = "Enter a CPR number with exactly 10 digits." if isinstance(exc, ValidationError) else str(exc)
             return render(request, "register_patient.html", {"error": message}, status=400)
-        patient = patient_service.register_or_reactivate(first_name=first, last_name=last, cpr=cpr, gender=gender)
+        patient = register_or_reactivate(first_name=first, last_name=last, cpr=cpr, gender=gender)
         return redirect("patient_detail", patient_id=patient.id)
 
     return render(request, "register_patient.html")
 
 @login_required
 def patient_detail(request, patient_id):
-    patient_repo = DjangoPatientRepository()
-    course_repo = DjangoCourseRepository()
-    # ERROR HANDLING: support repositories that raise or return None on a miss.
+    # ERROR HANDLING: missing or inactive patients return a 404.
     try:
-        patient = patient_repo.get_by_id(patient_id)
+        patient = Patient.objects.filter(pk=patient_id, is_active=True).first()
     except Patient.DoesNotExist:
         patient = None
     if patient is None:
         raise Http404("Patient not found.")
-    courses = course_repo.get_courses_by_patient_id(patient_id)
+    courses = TreatmentCourse.objects.filter(patient_id=patient_id, is_active=True, status__in=[CourseStatus.PLANNED, CourseStatus.ACTIVE])
 
     return render(
         request,
@@ -354,9 +308,8 @@ def patient_detail(request, patient_id):
 
 @login_required
 def patient_list(request):
-    patient_repo = DjangoPatientRepository()
     search = request.GET.get("q", "").strip()
-    patients = patient_repo.get_active_patients(search)
+    patients = active_patients(search)
 
     return render(
         request,
@@ -369,15 +322,14 @@ def patient_list(request):
 @permission_required("infra.can_book_appointments", raise_exception=True)
 @require_http_methods(["GET", "POST"])
 def deactivate_patients_without_course(request):
-    repo = DjangoPatientRepository()
-    context = {"count": repo.count_patients_without_active_course()}
+    context = {"count": patients_without_active_course().count()}
     status = 200
     if request.method == "POST":
         if request.POST.get("confirm") != "yes":
             context["error"] = "Tick the confirmation box before deactivating patients."
             status = 400
         else:
-            context["deactivated_count"] = repo.deactivate_patients_without_active_course()
+            context["deactivated_count"] = patients_without_active_course().update(is_active=False, updated_at=timezone.now())
     return render(request, "deactivate_patients_without_course.html", context, status=status)
 
 
@@ -402,11 +354,9 @@ def deactivate_patient(request, patient_id):
 @permission_required("infra.can_book_appointments", raise_exception=True)
 def start_course(request):
     # PATIENT DROPDOWN: Available for the initial page and validation errors.
-    patient_repo = DjangoPatientRepository()
-    patients = patient_repo.get_active_patients()
+    patients = active_patients()
 
     if request.method == "POST":
-        service = build_scheduling_service()  # factory, see below
         # ERROR HANDLING: reject incomplete or invalid planning parameters.
         try:
             patient_number = int(request.POST.get("patient_number", ""))
@@ -424,7 +374,7 @@ def start_course(request):
             }, status=400)
 
         try:
-            patient = patient_repo.get_by_number(patient_number)
+            patient = Patient.objects.filter(pk=patient_number, is_active=True).first()
         except Patient.DoesNotExist:
             patient = None
         if patient is None:
@@ -435,7 +385,7 @@ def start_course(request):
 
         # ERROR HANDLING: extreme dates or intervals can overflow the planner.
         try:
-            result = service.start_course(
+            result = scheduling.start_course(
                 patient_id=patient.id,
                 appointment_count=count,
                 min_interval_days=minimum,
@@ -488,7 +438,6 @@ def review_course(request):
     if pending is None:
         return redirect("start_course")
     if request.method == "POST":
-        service = build_scheduling_service()
         # ERROR HANDLING: check note length and draft references before booking.
         if not pending["windows"]:
             return _bad_request("There are no appointments to book.")
@@ -496,7 +445,7 @@ def review_course(request):
             return _bad_request("Appointment notes may contain at most 200 characters.")
         appointments = build_review_appointments(pending)
         try:
-            if DjangoPatientRepository().get_by_id(pending["patient_id"]) is None:
+            if Patient.objects.filter(pk=pending["patient_id"], is_active=True).first() is None:
                 raise Http404("The patient for this draft is no longer available.")
         except Patient.DoesNotExist:
             raise Http404("The patient for this draft is no longer available.") from None
@@ -516,7 +465,7 @@ def review_course(request):
         except ValueError as exc:
             return _bad_request(str(exc))
 
-        # This is the DOMAIN TreatmentCourse.
+        # Keep the course unsaved until every proposed appointment can be booked.
         course = TreatmentCourse(
             id=None,
             patient_id=pending["patient_id"],
@@ -525,7 +474,7 @@ def review_course(request):
         )
 
         try:
-            saved_course = service.book_course(
+            saved_course = scheduling.book_course(
                 course,
                 planned,
                 len(planned),
@@ -562,7 +511,6 @@ def review_course(request):
 
 # Helper method
 def build_review_appointments(pending):
-    space_repo = DjangoSpaceRepository()
     appointments = []
 
     for i, window in enumerate(pending["windows"]):
@@ -580,7 +528,7 @@ def build_review_appointments(pending):
             start.date() - original_start.date()
         ).days
 
-        space = space_repo.get_by_id(window["space_id"])
+        space = TreatmentSpace.objects.filter(pk=window["space_id"]).first()
         # ERROR HANDLING: the draft cannot be displayed after its room is removed.
         if space is None:
             raise Http404("A treatment room in this draft no longer exists. Re-plan the course.")
@@ -631,14 +579,12 @@ def appointment_alternatives(request, appointment_index=None, appointment_id=Non
         select_url = reverse("select_cascade_window", kwargs={"cascade_index": cascade_index})
     elif appointment_id is not None:
         # single-appointment reschedule context
-        appointment_repo = DjangoAppointmentRepository()
-        slot_repo = DjangoSlotRepository()
 
-        appt = appointment_repo.get_by_id(appointment_id)
+        appt = TreatmentAppointment.objects.filter(pk=appointment_id, is_active=True).first()
         if appt is None:
             raise Http404
 
-        current_slot = slot_repo.get_by_id(appt.slot_id)
+        current_slot = TreatmentSlot.objects.filter(pk=appt.slot_id).first()
         # ERROR HANDLING: the original slot may no longer be available.
         if current_slot is None:
             raise Http404("Appointment slot not found.")
@@ -646,7 +592,7 @@ def appointment_alternatives(request, appointment_index=None, appointment_id=Non
         context_id = appointment_id
 
         default_date_source = current_slot.start_time.date()
-        treatment_type = appt.type
+        treatment_type = TreatmentType(appt.treatment_type)
 
         select_target = f"#proposed-{context_id}"
         select_swap = "outerHTML"
@@ -700,24 +646,17 @@ def appointment_alternatives(request, appointment_index=None, appointment_id=Non
     except (ValueError, OverflowError):
         return _bad_request("Enter a valid week start date.")
 
-    schedule_repo = DjangoScheduleRepository()
-    slot_repo = DjangoSlotRepository()
-    space_repo = DjangoSpaceRepository()
 
-    space_ids = [s.id for s in space_repo.get_all()]
-    rules = []
-
-    for sp_id in space_ids:
-        rules.extend(schedule_repo.get_rules_for_space(sp_id))
+    space_ids = [s.id for s in TreatmentSpace.objects.all()]
+    rules = SpaceSchedule.objects.filter(space_id__in=space_ids).order_by("weekday")
 
     tz_start = datetime.combine(week_start, time.min, tzinfo=COPENHAGEN_TZ)
     tz_end = datetime.combine(week_end, time.min, tzinfo=COPENHAGEN_TZ)
-    overrides = schedule_repo.get_schedule_overrides(week_start, week_end)
-    closures = schedule_repo.get_closures(week_start, week_end)
-    booked = []
-
-    for sp_id in space_ids:
-        booked.extend(slot_repo.get_booked_in_range(sp_id, tz_start, tz_end))
+    overrides = ScheduleOverride.objects.filter(date__gte=week_start, date__lte=week_end).order_by("date")
+    closures = ScheduleClosure.objects.filter(date__gte=week_start, date__lte=week_end).order_by("date")
+    booked = TreatmentSlot.objects.filter(
+        space_id__in=space_ids, is_active=True, start_time__lt=tz_end, end_time__gt=tz_start,
+    ).order_by("start_time")
 
     duration = TREATMENT_DURATIONS[treatment_type]
     free = compute_free_intervals(rules, overrides, closures, booked, tz_start, tz_end, space_ids)
@@ -770,7 +709,7 @@ def select_window(request, appointment_index):
     request.session["pending_course"] = pending
     request.session.modified = True
 
-    # Build the same view-model used by review_course
+    # Build the same appointment rows used by review_course
     appointments = build_review_appointments(pending)
 
     # SPACING DISPLAY: Refresh all rows so both neighbours reflect the changed date.
@@ -780,28 +719,24 @@ def select_window(request, appointment_index):
 @permission_required("infra.can_book_appointments", raise_exception=True)
 @require_POST  # ERROR HANDLING: reject accidental GET requests
 def select_reschedule_window(request, appointment_id):
-    service = build_scheduling_service()
-    slot_repo = DjangoSlotRepository()
-    space_repo = DjangoSpaceRepository()
-    appointment_repo = DjangoAppointmentRepository()
 
-    appt = appointment_repo.get_by_id(appointment_id)
+    appt = TreatmentAppointment.objects.filter(pk=appointment_id, is_active=True).first()
     if appt is None:
         raise Http404
 
-    old_slot = slot_repo.get_by_id(appt.slot_id)  # fetch BEFORE rescheduling — it gets unbooked inside
+    old_slot = TreatmentSlot.objects.filter(pk=appt.slot_id).first()  # fetch BEFORE rescheduling — it gets unbooked inside
 
     # ERROR HANDLING: report invalid input before attempting a write.
     if old_slot is None:
         raise Http404("Appointment slot not found.")
     try:
         new_window = _selected_window(request.POST)
-        PlannedAppointment(window=new_window, treatment_type=appt.type)
+        PlannedAppointment(window=new_window, treatment_type=TreatmentType(appt.treatment_type))
     except ValueError as exc:
         return _bad_request(str(exc))
 
     try:
-        updated = service.reschedule_single_appointment(
+        updated = scheduling.reschedule_single_appointment(
             appointment_id, new_window
         )
     except LateReschedulingError:
@@ -811,8 +746,8 @@ def select_reschedule_window(request, appointment_id):
             "That slot is no longer available."
         )
 
-    new_slot = slot_repo.get_by_id(updated.slot_id)
-    space = space_repo.get_by_id(new_slot.space_id)
+    new_slot = TreatmentSlot.objects.filter(pk=updated.slot_id).first()
+    space = TreatmentSpace.objects.filter(pk=new_slot.space_id).first()
 
     return render(request, "_rescheduled_row.html", {
         "context_id": appointment_id,
@@ -826,8 +761,7 @@ def select_reschedule_window(request, appointment_id):
 @login_required
 @permission_required("infra.can_book_appointments", raise_exception=True)
 def reschedule_appointment_page(request, appointment_id):
-    appointment_repo = DjangoAppointmentRepository()
-    appt = appointment_repo.get_by_id(appointment_id)
+    appt = TreatmentAppointment.objects.filter(pk=appointment_id, is_active=True).first()
     if appt is None:
         raise Http404
     return render(request, "reschedule_appointment.html", {
@@ -852,10 +786,8 @@ def add_room(request):
 @permission_required("infra.can_book_appointments", raise_exception=True)
 def schedule_management(request):
 
-    schedule_repo = DjangoScheduleRepository()
-    space_repo = DjangoSpaceRepository()
 
-    spaces = space_repo.get_all()
+    spaces = TreatmentSpace.objects.all()
 
     if not spaces:
         return render(
@@ -903,11 +835,11 @@ def schedule_management(request):
                         open_time=open_time, close_time=close_time,
                     ))
                 with transaction.atomic():
-                    ORMSpaceSchedule.objects.filter(
+                    SpaceSchedule.objects.filter(
                         space_id=selected_space_id, weekday__in=closed_days,
                     ).delete()
                     for rule in rules:
-                        schedule_repo.save_rule(rule)
+                        SpaceSchedule.objects.update_or_create(space_id=rule.space_id, weekday=rule.weekday, defaults={"open_time": rule.open_time, "close_time": rule.close_time})
                 return redirect(f"{reverse('schedule_management')}?space_id={selected_space_id}")
 
             if action not in {"create_closure", "create_override"}:
@@ -921,12 +853,10 @@ def schedule_management(request):
                 reason = request.POST.get("reason", "")
                 if len(reason) > 200:
                     raise ValueError("The closure reason may contain at most 200 characters.")
-                schedule_repo.save_closure(ScheduleClosure(space_id=space_id, date=day, reason=reason))
+                ScheduleClosure.objects.create(space_id=space_id, date=day, reason=reason)
             else:
                 opens, closes = _hours(request.POST.get("open_time", ""), request.POST.get("close_time", ""))
-                schedule_repo.save_override(ScheduleOverride(
-                    space_id=space_id, date=day, open_time=opens, close_time=closes,
-                ))
+                ScheduleOverride.objects.create(space_id=space_id, date=day, open_time=opens, close_time=closes)
             return redirect("schedule_management")
     except ValueError as exc:
         return _bad_request(str(exc))
@@ -935,9 +865,7 @@ def schedule_management(request):
 
     existing_rules = {
         rule.weekday: rule
-        for rule in schedule_repo.get_rules_for_space(
-            selected_space_id
-        )
+        for rule in SpaceSchedule.objects.filter(space_id=selected_space_id).order_by("weekday")
     }
 
     # Build exactly seven rows for the template
@@ -977,25 +905,20 @@ def schedule_management(request):
 
 @login_required
 def course_detail(request, course_id):
-    course_repo = DjangoCourseRepository()
-    appointment_repo = DjangoAppointmentRepository()
-    patient_repo = DjangoPatientRepository()
-    space_repo = DjangoSpaceRepository()
-    slot_repo = DjangoSlotRepository()
 
-    course = course_repo.get_by_id(course_id)
+    course = TreatmentCourse.objects.filter(pk=course_id, is_active=True).first()
     if course is None:
         raise Http404
 
-    patient = patient_repo.get_by_id(course.patient_id)
+    patient = Patient.objects.filter(pk=course.patient_id, is_active=True).first()
     if patient is None:
             raise Http404
 
-    appointments = appointment_repo.get_planned_course_appointments(course_id)
+    appointments = TreatmentAppointment.objects.filter(course_id=course_id, is_active=True, status=AppointmentStatus.SCHEDULED).order_by("treatment_number")
     appointment_details = []
 
     for appointment in appointments:
-        slot = slot_repo.get_by_id(appointment.slot_id)
+        slot = TreatmentSlot.objects.filter(pk=appointment.slot_id).first()
 
         if slot is None:
             continue  # or raise Http404 / handle this as a data integrity error
@@ -1006,7 +929,7 @@ def course_detail(request, course_id):
             slot.start_time >= now - timedelta(days = RESCHEDULE_GRACE_DAYS)
         )
 
-        space = space_repo.get_by_id(slot.space_id)
+        space = TreatmentSpace.objects.filter(pk=slot.space_id).first()
 
         if space is None:
             continue
@@ -1040,11 +963,10 @@ def serialize_reschedule_proposal(proposal):
 @login_required
 @permission_required("infra.can_book_appointments", raise_exception=True)
 def start_cascade(request, appointment_id):
-    service = build_scheduling_service()
 
     # ERROR HANDLING: surface expected cascade rejections.
     try:
-        result = service.cascade_reschedule(
+        result = scheduling.cascade_reschedule(
             appointment_id=appointment_id,
             min_interval_days=56,
             soft_preferred_days=77,
@@ -1078,7 +1000,6 @@ def review_cascade(request):
         return redirect("calendar_page")
 
     if request.method == "POST":
-        service = build_scheduling_service()
         # ERROR HANDLING: validate old drafts before asking the service to commit.
         rows = build_cascade_rows(pending, request.session.get("pending_cascade_flagged", []))
         try:
@@ -1104,16 +1025,15 @@ def review_cascade(request):
             return _bad_request("This reschedule draft has invalid times. Re-plan the course.")
 
         # ERROR HANDLING: a draft from another tab may point to an old slot.
-        appointment_repo = DjangoAppointmentRepository()
         for proposal in proposals:
-            current = appointment_repo.get_by_id(proposal.existing_appointment_id)
+            current = TreatmentAppointment.objects.filter(pk=proposal.existing_appointment_id, is_active=True).first()
             if current is None or (
                 current.slot_id, current.course_id, current.treatment_number
             ) != (proposal.old_slot_id, proposal.course_id, proposal.treatment_number):
                 return _bad_request("An appointment in this draft has changed. Open the course and re-plan.")
 
         try:
-            course = service.book_cascade(proposals)
+            course = scheduling.book_cascade(proposals)
         # ERROR HANDLING: stale or expired cascades need a new proposal.
         except (ValueError, LateReschedulingError):
             return _bad_request("This proposal can no longer be booked. Open the course and re-plan.")
@@ -1132,13 +1052,11 @@ def review_cascade(request):
 
 
 def build_cascade_rows(pending, flagged):
-    space_repo = DjangoSpaceRepository()
-    slot_repo = DjangoSlotRepository()
     rows = []
     for i, p in enumerate(pending):
-        space = space_repo.get_by_id(p["space_id"])
+        space = TreatmentSpace.objects.filter(pk=p["space_id"]).first()
 
-        old_slot = slot_repo.get_by_id(p["old_slot_id"])
+        old_slot = TreatmentSlot.objects.filter(pk=p["old_slot_id"]).first()
         # ERROR HANDLING: stale drafts may reference unavailable records.
         if space is None or old_slot is None:
             raise Http404("This reschedule draft is out of date. Open the course and re-plan.")
@@ -1195,12 +1113,11 @@ def select_cascade_window(request, cascade_index):
         return _bad_request(str(exc))
     edited.update(space_id=window.space_id, start=window.start_time.isoformat(), end=window.end_time.isoformat())
 
-    service = build_scheduling_service()
     new_start_date = datetime.fromisoformat(edited["start"]).date()
 
     # ERROR HANDLING: surface expected cascade rejections.
     try:
-        result = service.cascade_reschedule(
+        result = scheduling.cascade_reschedule(
             appointment_id=edited["existing_appointment_id"],
             min_interval_days=56,
             soft_preferred_days=77,

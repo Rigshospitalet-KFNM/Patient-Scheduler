@@ -16,7 +16,7 @@ from django.views.decorators.http import require_safe
 from xlsxwriter import Workbook
 
 from infra import models
-from scheduling.models import COPENHAGEN_TZ
+from infra.planning import COPENHAGEN_TZ
 
 
 PATIENT_COLORS = (
@@ -223,7 +223,7 @@ def export_scheduling_data(request):
         ).order_by("slot__start_time", "pk")
         _write_records(workbook, "Appointments", appointments, (
             ("Start", 22, "slot__start_time"), ("End", 22, "slot__end_time"),
-            ("Room", 24, "slot__space__name"), ("Patient number", 17, "course__patient__patient_number"),
+            ("Room", 24, "slot__space__name"), ("Patient number", 17, "course__patient__id"),
             ("Appointment ID", 17, "pk"), ("Course ID", 13, "course_id"),
             ("Slot ID", 12, "slot_id"), ("Treatment number", 20, "treatment_number"),
             ("Treatment type", 17, "get_treatment_type_display"),
@@ -231,7 +231,7 @@ def export_scheduling_data(request):
             ("Note", 48, "note"), ("Created", 22, "created_at"), ("Updated", 22, "updated_at"),
         ))
         _write_records(workbook, "Patients", models.Patient.objects.order_by("pk"), (
-            ("Patient ID", 14, "pk"), ("Patient number", 17, "patient_number"),
+            ("Patient ID", 14, "pk"), ("Patient number", 17, "id"),
             ("First name", 23, "first_name"), ("Last name", 26, "last_name"),
             ("CPR number", 16, "CPR_number"), ("Gender", 17, "get_gender_display"),
             ("Active", 10, "is_active"), ("Created", 22, "created_at"), ("Updated", 22, "updated_at"),
