@@ -154,6 +154,44 @@
         </form>
     </section>
 
+    {# CLOSURE MANAGEMENT: Existing closures can be corrected or removed. #}
+    <section id="existing-closures">
+        <h2>Existing closures</h2>
+        {% if closures %}
+            <table>
+                <thead>
+                    <tr><th>Date</th><th>Treatment space</th><th>Reason</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                    {% for closure in closures %}
+                        <tr>
+                            <td>{{ closure.date|date:"d/m/Y" }}</td>
+                            <td>{{ closure.space.name|default:"All spaces" }}</td>
+                            <td>{{ closure.reason|default:"—" }}</td>
+                            <td>
+                                <a class="button button--secondary" href="{% url 'edit_closure' closure_id=closure.pk %}">Edit</a>
+                                <a class="button button--secondary" href="{% url 'delete_closure' closure_id=closure.pk %}">Remove</a>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% if closures.has_other_pages %}
+                <nav aria-label="Closure pages">
+                    {% if closures.has_previous %}
+                        <a href="?{% if selected_space_id %}space_id={{ selected_space_id }}&amp;{% endif %}closures_page={{ closures.previous_page_number }}#existing-closures">Previous</a>
+                    {% endif %}
+                    <span>Page {{ closures.number }} of {{ closures.paginator.num_pages }}</span>
+                    {% if closures.has_next %}
+                        <a href="?{% if selected_space_id %}space_id={{ selected_space_id }}&amp;{% endif %}closures_page={{ closures.next_page_number }}#existing-closures">Next</a>
+                    {% endif %}
+                </nav>
+            {% endif %}
+        {% else %}
+            <p>No closures have been added.</p>
+        {% endif %}
+    </section>
+
     <section>
         <h2>Add Schedule Override</h2>
         <form method="post">

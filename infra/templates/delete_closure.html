@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Remove closure{% endblock %}
+{% block content %}
+    <h1>Remove closure?</h1>
+    <p><strong>{{ closure.date|date:"d/m/Y" }} · {{ closure.space.name|default:"All spaces" }}</strong></p>
+    <p>{{ closure.reason|default:"No reason provided." }}</p>
+    <p>Removing this closure allows scheduling during the room's opening hours, subject to other closures and existing bookings.</p>
+    <form method="post">
+        {% csrf_token %}
+        <button type="submit" class="button">Confirm removal</button>
+        <a class="button button--secondary" href="{% url 'schedule_management' %}#existing-closures">Cancel</a>
+    </form>
+{% endblock %}

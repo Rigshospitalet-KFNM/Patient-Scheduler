@@ -10,8 +10,9 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_http_methods
 from infra.validators.cpr import validate_cpr
-from infra.forms import TreatmentSpaceForm  # ADD ROOM
-from django.shortcuts import redirect, render
+from infra.forms import ScheduleClosureForm, TreatmentSpaceForm
+from django.shortcuts import get_object_or_404, redirect, render
+from django.core.paginator import Paginator
 from django.contrib.auth.decorators import login_required, permission_required
 from django.urls import reverse
 
@@ -782,12 +783,43 @@ def add_room(request):
                   status=400 if request.method == "POST" else 200)
 
 
+# CLOSURE MANAGEMENT: Changes use the same permission as schedule management.
+@login_required
+@permission_required("infra.can_book_appointments", raise_exception=True)
+@require_http_methods(["GET", "POST"])
+def edit_closure(request, closure_id):
+    closure = get_object_or_404(ScheduleClosure, pk=closure_id)
+    form = ScheduleClosureForm(
+        request.POST if request.method == "POST" else None, instance=closure,
+    )
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        return redirect("schedule_management")
+    return render(request, "edit_closure.html", {"form": form},
+                  status=400 if request.method == "POST" else 200)
+
+
+@login_required
+@permission_required("infra.can_book_appointments", raise_exception=True)
+@require_http_methods(["GET", "POST"])
+def delete_closure(request, closure_id):
+    closure = get_object_or_404(ScheduleClosure.objects.select_related("space"), pk=closure_id)
+    if request.method == "POST":
+        closure.delete()
+        return redirect("schedule_management")
+    return render(request, "delete_closure.html", {"closure": closure})
+
+
 @login_required
 @permission_required("infra.can_book_appointments", raise_exception=True)
 def schedule_management(request):
 
 
     spaces = TreatmentSpace.objects.all()
+    # CLOSURE MANAGEMENT: Include past closures and room-wide/hospital-wide entries.
+    closures = Paginator(
+        ScheduleClosure.objects.select_related("space").order_by("-date", "-pk"), 20,
+    ).get_page(request.GET.get("closures_page"))
 
     if not spaces:
         return render(
@@ -796,6 +828,7 @@ def schedule_management(request):
             {
                 "spaces": [],
                 "weekday_rows": [],
+                "closures": closures,
             },
         )
 
@@ -897,6 +930,7 @@ def schedule_management(request):
             "spaces": spaces,
             "selected_space_id": selected_space_id,
             "weekday_rows": weekday_rows,
+            "closures": closures,
 
             # This is an aware datetime if USE_TZ=True.
             "current_time": timezone.localtime(),
