@@ -32,7 +32,7 @@ SECRET_KEY = env("SECRET_KEY")
 
 DEBUG = env.bool("DEBUG", default=False)
 
-ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=[])
+ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=[]) # type: ignore
 
 if not DEBUG:
     CSRF_COOKIE_SECURE = True
@@ -43,7 +43,7 @@ if not DEBUG:
 
 CSRF_TRUSTED_ORIGINS = env.list(
     "CSRF_TRUSTED_ORIGINS",
-    default=[]
+    default=[] # type: ignore
 )
 
 # Application definition
@@ -65,6 +65,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'infra.audit.AuditContextMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -137,12 +138,28 @@ DATE_FORMAT = 'd/m/Y'
 
 STATIC_URL = "static/"
 
+# CHANGE LOGGING: Relative paths are resolved from the project directory.
+LOG_FILE = Path(env("LOG_FILE", default="patient-scheduler.log"))  # type: ignore
+if not LOG_FILE.is_absolute():
+    LOG_FILE = BASE_DIR / LOG_FILE
+LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
+    "formatters": {
+        "json": {"()": "infra.audit.JsonLogFormatter"},
+    },
     "handlers": {
         "console": {
             "class": "logging.StreamHandler",
+        },
+        "file": {
+            "class": "logging.FileHandler",
+            "filename": str(LOG_FILE),
+            "encoding": "utf-8",
+            "mode": "a",
+            "formatter": "json",
         },
     },
     "root": {
@@ -155,6 +172,10 @@ LOGGING = {
             "level": os.getenv("DJANGO_LOG_LEVEL", "INFO"),
             "propagate": False,
         },
-        "audit": {},
+        "audit": {
+            "handlers": ["file"],
+            "level": "INFO",
+            "propagate": False,
+        },
     },
 }

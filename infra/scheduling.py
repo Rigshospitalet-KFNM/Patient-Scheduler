@@ -1,3 +1,4 @@
+# type: ignore[reportArgumentType]
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 

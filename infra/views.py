@@ -1,3 +1,4 @@
+# type: ignore[reportArgumentType] --- IGNORE ---
 # infra/views.py
 from datetime import UTC, date, datetime, time, timedelta
 from collections import defaultdict

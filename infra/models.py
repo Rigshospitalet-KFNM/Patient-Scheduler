@@ -8,6 +8,7 @@ from django.db import models
 from django.db.models import Func, Q
 from django.utils import timezone
 from .validators import validate_cpr
+from .audit import AuditQuerySet
 
 #Gender choices, change here if you want them in english instead
 class Gender(models.IntegerChoices):
@@ -34,10 +35,14 @@ class TreatmentType(models.IntegerChoices):
 
 #This can both represent different treatment rooms, or multiple spots within a singular room that allows for treatement of multiple patients at once
 class TreatmentSpace(models.Model):
+    objects = AuditQuerySet.as_manager() # Not sure if this is the smartest way to do this
+
     name = models.CharField(max_length=50)
     location = models.CharField(max_length=100, blank=True)
 
 class Patient(models.Model):
+    objects = AuditQuerySet.as_manager()
+
     id = models.BigAutoField(
         primary_key=True
     )
@@ -53,6 +58,8 @@ class Patient(models.Model):
     is_active = models.BooleanField(default=True)
   
 class TreatmentSlot(models.Model):
+    objects = AuditQuerySet.as_manager()
+
     space = models.ForeignKey(TreatmentSpace, on_delete=models.CASCADE)
     start_time = models.DateTimeField(db_index=True)
     end_time = models.DateTimeField()
@@ -62,6 +69,8 @@ class TreatmentSlot(models.Model):
         
 #For representing holidays or other workdays with no open slots, can also model closure of individual treatment spaces
 class ScheduleClosure(models.Model):
+    objects = AuditQuerySet.as_manager()
+
     space = models.ForeignKey(
         TreatmentSpace, null=True, blank=True, on_delete=models.CASCADE
     )  #null = hospital-wide closure (e.g. a public holiday)
@@ -69,6 +78,8 @@ class ScheduleClosure(models.Model):
     reason = models.CharField(max_length=200, blank=True)
 
 class TreatmentCourse(models.Model):
+    objects = AuditQuerySet.as_manager()
+
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT)
     planned_treatments = models.SmallIntegerField(default=0)
     #Logging
@@ -79,6 +90,8 @@ class TreatmentCourse(models.Model):
     is_active = models.BooleanField(default=True)
 
 class TreatmentAppointment(models.Model):
+    objects = AuditQuerySet.as_manager()
+
     course = models.ForeignKey(TreatmentCourse, on_delete=models.PROTECT)
     slot = models.OneToOneField(TreatmentSlot, on_delete=models.PROTECT)
     treatment_number = models.SmallIntegerField()
@@ -104,6 +117,8 @@ class TreatmentAppointment(models.Model):
         ]
 
 class SpaceSchedule(models.Model):
+    objects = AuditQuerySet.as_manager()
+
     space = models.ForeignKey(TreatmentSpace, on_delete=models.CASCADE)
     weekday = models.IntegerField(choices=[(0,"Man"),(1,"Tir"),(2,"Ons"),(3,"Tor"),(4,"Fre"),(5,"Lør"),(6,"Søn")])
     open_time = models.TimeField() 
@@ -113,6 +128,8 @@ class SpaceSchedule(models.Model):
         unique_together = ("space", "weekday")
 
 class ScheduleOverride(models.Model):
+    objects = AuditQuerySet.as_manager()
+
     space = models.ForeignKey(TreatmentSpace, null=True, blank=True, on_delete=models.CASCADE)
     date = models.DateField()
     open_time = models.TimeField()
